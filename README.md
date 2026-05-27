@@ -1,129 +1,129 @@
-# PDiscoFormer: Relaxing Part Discovery Constraints with Vision Transformers 
-Official implementation of the paper "PDiscoFormer: Relaxing Part Discovery Constraints with Vision Transformers", accepted as an Oral presentation at ECCV 2024. 
+# PD-MIL: Part-Discovery Multiple Instance Learning for Computational Pathology
 
+PD-MIL adapts the part-discovery mechanism of **PDiscoFormer** (ECCV 2024) from natural
+images to **whole-slide image (WSI) classification** under the Multiple Instance Learning
+(MIL) setting. Instead of discovering object *parts* on a ViT patch grid, PD-MIL discovers
+a fixed number of **prototypes** over a *bag* of pre-extracted patch features and aggregates
+them for slide-level prediction.
 
+It supports three pathology task families with a single model:
 
+| Task | `--task_type` | Label format in manifest | Example |
+|------|---------------|--------------------------|---------|
+| Multi-class subtyping | `multiclass` | single int (`"3"`) | cancer subtype |
+| Binary tumour present/absent | `binary` | single int in `{0,1}` (`--num_classes 2`) | tumour detection |
+| Multi-label | `multilabel` | comma-separated multi-hot (`"0,1,1,0"`) | concurrent biomarkers |
 
-[[`Oral`]](https://eccv.ecva.net/virtual/2024/oral/125)[[`🤗 Space`]](https://huggingface.co/spaces/ananthu-aniraj/pdiscoformer)[[`Paper`]](https://www.ecva.net/papers/eccv_2024/papers_ECCV/papers/11397.pdf) [[`Supp.`]](https://www.ecva.net/papers/eccv_2024/papers_ECCV/papers/11397-supp.pdf) [[`Arxiv`]](https://arxiv.org/abs/2407.04538) [[`🤗 Page`]](https://huggingface.co/papers/2407.04538) 
-
-
-# Abstract
-Computer vision methods that explicitly detect object parts and reason on them are a step towards inherently interpretable models. Existing approaches that perform part discovery driven by a fine-grained classification task make very restrictive assumptions on the geometric properties of the discovered parts; they should be small and compact. Although this prior is useful in some cases, in this paper we show that pre-trained transformer-based vision models, such as self-supervised DINOv2 ViT, enable the relaxation of these constraints. In particular, we find that a total variation (TV) prior, which allows for multiple connected components of any size, substantially outperforms previous work. We test our approach on three fine-grained classification benchmarks: CUB, PartImageNet and Oxford Flowers, and compare our results to previously published methods as well as a re-implementation of the state-of-the-art method PDiscoNet with a transformer-based backbone. We consistently obtain substantial improvements across the board, both on part discovery metrics and the downstream classification task, showing that the strong inductive biases in self-supervised ViT models require to rethink the geometric priors that can be used for unsupervised part discovery.
-
-
-# Model Architecture
-![image](https://github.com/ananthu-aniraj/pdiscoformer/assets/50333505/73c30fb1-2f2c-408a-81dd-4447f9091f86)
-
-# Updates
-1. The code has been updated to support the NABirds dataset. The corresponding evaluation metrics and pre-trained models have also been added.
-2. The models are available via torch hub. The details can be found in the [model zoo](model_zoo.md) file.
-3. PDiscoformer has been accepted as an Oral presentation at ECCV 2024 :tada:
-4. Models are now available via HuggingFace. Thanks to [Niels Rogge](https://github.com/NielsRogge) and [Merve Noyan](https://github.com/merveenoyan).
-
-# Setup
-To install the required packages, run the following command:
-```conda env create -f environment.yml```
-
-Otherwise, you can also individually install the following packages:
-1. [PyTorch](https://pytorch.org/get-started/locally/): Tested upto version 2.3, please raise an issue if you face any problems with more recent versions.
-2. [Colorcet](https://colorcet.holoviz.org/getting_started/index.html)
-3. [Matplotlib](https://matplotlib.org/stable/users/installing.html)
-3. [OpenCV](https://pypi.org/project/opencv-python-headless/)
-4. [Pandas](https://pandas.pydata.org/pandas-docs/stable/getting_started/install.html)
-5. [Scikit-Image](https://scikit-image.org/docs/stable/install.html)
-6. [Scikit-Learn](https://scikit-learn.org/stable/install.html) 
-7. [TorchMetrics](https://torchmetrics.readthedocs.io/en/latest/pages/install.html)
-8. [timm](https://pypi.org/project/timm/)
-9. [wandb](https://pypi.org/project/wandb/): It is recommended to create an account and use it for tracking the experiments. Use the '--wandb' flag when running the training script to enable this feature.
-10. [pycocotools](https://pypi.org/project/pycocotools/)
-11. [pytopk](https://pypi.org/project/pytopk/)
-12. [huggingface-hub](https://pypi.org/project/huggingface-hub/)
-
-
-# Datasets
-### CUB
-The dataset can be downloaded from [here](https://www.vision.caltech.edu/datasets/cub_200_2011/). 
-
-The folder structure should look like this:
+## Method
 
 ```
-CUB_200_2011
-├── attributes
-├── bounding_boxes.txt
-├── classes.txt
-├── images
-├── image_class_labels.txt
-├── images.txt
-├── parts
-├── README
-└── train_test_split.txt
+feats [B, N, D_in]  ->  project -> x [B, N, D]
+assign[b, n, k] = softmax_k( -||x[b,n] - w_k||^2 )            # K+1 prototypes (K + background)
+proto[b, :, k]  = sum_n assign[b,n,k] * x[b,n] / sum_n assign  # masked weighted mean over patches
+scores[b, c, j] = classifier_j(proto[b, :, j])                # j over the K foreground prototypes
+logits[b, c]    = mean_j scores[b, c, j]                      # slide-level prediction
 ```
 
-### PartImageNet OOD
-The dataset can be downloaded from [here](https://github.com/TACJu/PartImageNet).
-After downloading the dataset, use the pre-processing script (prepare_partimagenet_ood.py) and train-test split (data_sets/train_test_split_pimagenet_ood.txt) to generate the required annotation files for training and evaluation.
-The command to run the pre-processing script is as follows:
+This is the same negative-squared-distance assignment + per-prototype pooling + per-prototype
+classifier used by PDiscoFormer, with the 2D pixel grid replaced by an unordered,
+variable-length bag of patches plus a validity mask.
 
-```python prepare_partimagenet_ood.py --anno_path <path to train.json file> --output_dir <path to save the train and test json file> --train_test_split_file data_sets/train_test_split_pimagenet_ood.txt```
+### Discovery priors
 
-### Oxford Flowers
-The dataset is automatically downloaded by the training script with the required folder structure (except for the segmentation masks).
-If you want to evaluate the foreground segmentation on the dataset, please download the segmentations from [here](https://www.robots.ox.ac.uk/~vgg/data/flowers/102/).
-The final folder structure should look like this:
+PDiscoFormer's geometric priors are re-expressed for patch bags:
 
-```
-(root folder)
-├── flowers-102 (folder containing the dataset created automatically by the training script)
-    ├── segmim (folder containing the segmentation masks)
-    ├── jpg
-    ├── imagelabels.mat
-    └── setid.mat
-```
-### PartImageNet Seg
-The dataset can be downloaded from [here](https://github.com/TACJu/PartImageNet). No additional pre-processing is required.
+- **Presence** (`--l_presence`) — every foreground prototype must respond strongly on some
+  patch (max over patches/batch → 1). Bag-space analogue of the spatial presence loss.
+- **Orthogonality** (`--l_orth`) — prototype feature vectors are decorrelated so they capture
+  distinct patterns. Identical to PDiscoFormer.
+- **Assignment entropy** (`--l_entropy`, off by default) — sharpens per-patch assignments.
+- **Graph total variation** (`--l_tv`) — *spatial TV mapped into patch space*: a k-NN graph is
+  built over patch slide-coordinates and neighbouring patches are encouraged to share a
+  prototype, yielding spatially coherent regions (e.g. contiguous tumour areas).
+- **Spatial concentration** (`--l_conc`, off by default) — *concentration mapped into patch
+  space*: each prototype's assignment mass is encouraged to be spatially compact (low weighted
+  coordinate variance) on the slide.
 
-### NABirds
-The dataset can be downloaded from [here](https://dl.allaboutbirds.org/nabirds). 
-The experiments on this dataset are not present in the paper as they were conducted after the paper was submitted. 
-The folder structure should look like this (essentially the same as CUB except for the attributes):
+The two spatial priors require patch coordinates; they are skipped automatically when
+coordinates are unavailable (`--no_coords`, or features without a `coords` field).
 
-```
-nabirds
-├── bounding_boxes.txt
-├── classes.txt
-├── images
-├── image_class_labels.txt
-├── images.txt
-├── parts
-├── hierarchy.txt
-├── README
-└── train_test_split.txt
+## Data format
+
+A manifest is a JSON file listing slides:
+
+```json
+{
+  "samples": [
+    {"id": "slide_001", "label": "3",     "feat_path": "slide_001.h5"},
+    {"id": "slide_002", "label": "0,1,1", "feat_path": "slide_002.pt"}
+  ]
+}
 ```
 
-# Training
-The details of running the training script can be found in the [training instructions](training_instructions.md) file.
+Feature files (located under `--feat_dir`) may be:
+- `.pt` — a tensor `[N, D]`, or a dict with `features`/`feats` (and optional `coords` `[N, 2]`).
+- `.h5` — a dataset `features` `[N, D]` (and optional `coords` `[N, 2]`). Keys are configurable
+  via `--feat_key` / `--coords_key`.
 
-# Evaluation
-The details of running the evaluation metrics for both classification and part discovery can be found in the [evaluation instructions](evaluation_instructions.md) file.
+Three loading modes are available via `--preload_mode`: `lazy` (default, read per-item),
+`preload` (hold all bags in RAM), and `mmap` (cache to numpy memmaps under `--mmap_cache_dir`).
 
-# Model Zoo
-The trained models can be found in the [model zoo](model_zoo.md) file. 
+## Setup
 
+```bash
+pip install -r requirements.txt
+```
 
-# Issues and Questions
-Feel free to raise an issue if you face any problems with the code or have any questions about the paper.
+## Training
 
-# Citation
-If you find our work useful in your research, please consider citing:
+Multi-class subtyping:
+```bash
+python train_pdmil.py \
+  --train_manifest train.json --test_manifest val.json --feat_dir /data/feats \
+  --task_type multiclass --num_classes 5 --input_dim 1024 \
+  --num_prototypes 8 --gumbel_softmax --modulation_type layer_norm \
+  --l_tv 1.0 --l_presence 1.0 --l_orth 1.0 --balanced_sampling
+```
 
+Binary tumour detection:
+```bash
+python train_pdmil.py ... --task_type binary --num_classes 2
+```
+
+Multi-label:
+```bash
+python train_pdmil.py ... --task_type multilabel --num_classes 12
+```
+
+Evaluation only (from a snapshot):
+```bash
+python train_pdmil.py ... --eval_only --resume checkpoints/snapshot_best.pt
+```
+
+Run `python train_pdmil.py --help` for the full set of options.
+
+## Repository layout
+
+```
+pd_mil/
+  config.py            # CLI argument parser
+  data/                # WSI bag dataset, padded/masked collate, label-balanced sampler
+  models/              # PDMIL model + building blocks
+  losses/              # task losses, discovery regularizers, patch-space spatial priors
+  engine/              # training / evaluation loop
+  metrics.py           # task-aware metric tracking (acc / AUROC / F1)
+train_pdmil.py         # entrypoint
+```
+
+## Acknowledgement
+
+PD-MIL builds directly on **PDiscoFormer** (Aniraj et al., *Relaxing Part Discovery Constraints
+with Vision Transformers*, ECCV 2024).
 ```
 @inproceedings{aniraj2024pdiscoformer,
   title={PDiscoFormer: Relaxing Part Discovery Constraints with Vision Transformers},
   author={Aniraj, Ananthu and Dantas, Cassio F and Ienco, Dino and Marcos, Diego},
   booktitle={European Conference on Computer Vision},
-  pages={256--272},
-  year={2024},
-  organization={Springer}
+  pages={256--272}, year={2024}, organization={Springer}
 }
 ```
-
